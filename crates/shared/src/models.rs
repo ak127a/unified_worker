@@ -352,6 +352,8 @@ pub enum HumanAction {
 pub struct SlackReplyRequest {
     pub message: String,
     pub mark_done: Option<bool>,
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

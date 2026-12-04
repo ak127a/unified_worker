@@ -267,6 +267,13 @@ async fn send_slack_reply(
     Path(id): Path<String>,
     Json(req): Json<SlackReplyRequest>,
 ) -> Result<Json<SlackReplyResponse>, (StatusCode, String)> {
+    if !req.confirmed {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Explicit human confirmation is required before posting any Slack message".into(),
+        ));
+    }
+
     let mut task = state
         .db
         .get_task(&id)
@@ -654,7 +661,7 @@ async fn seed_demo_tasks(State(state): State<AppState>) -> Result<Json<Vec<Task>
             category: TaskCategory::Engineering,
             session_id: Some("ses_demo_webhook_81a".into()),
             summary: Some("Root cause identified: webhook handler waited on synchronous invoice PDF rendering (~11.4s), exceeding Stripe's 10s ACK timeout. Moved PDF generation to the async queue in PR #418 and verified 140ms p95 ACK latency on staging.".into()),
-            draft_slack_reply: Some(":white_check_mark: <@U02PRIYA|priya> *Root cause found & fixed on staging*\n\nThe 3x retries were caused by synchronous invoice PDF rendering blocking the webhook ACK (~11.4s vs Stripe's 10s timeout).\n\n> Moved `render_invoice_pdf()` onto the background job queue in <https://github.com/org/payments/pull/418|PR #418>\n\n- Verified webhook ACK p95 dropped from `11.4s` → `140ms`\n- Zero duplicate retries across last 50 staging events\n\n```bash\nstripe trigger checkout.session.completed --override mode=payment\n# HTTP 200 OK in 138ms\n```\n\nReady to roll to <#C04ENGOPS|eng-payments> prod whenever you give the green light :rocket:".into()),
+            draft_slack_reply: Some("hey <@U02PRIYA|priya> looked into this — turns out invoice PDF rendering was running synchronously inside the webhook handler (~11.4s), so Stripe kept timing out at 10s and retrying.\n\nmoved `render_invoice_pdf()` onto the async job queue in <https://github.com/org/payments/pull/418|PR #418>. staging ACKs are down to ~140ms now with zero retries across the last 50 events. lmk if you're good to roll this to prod".into()),
             slack_replied_at: None,
             created_at: now - chrono::Duration::minutes(38),
             updated_at: now - chrono::Duration::minutes(2),

@@ -211,6 +211,7 @@ impl ApiClient {
             .json(&SlackReplyRequest {
                 message,
                 mark_done: Some(mark_done),
+                confirmed: true,
             })
             .send()
             .await?;

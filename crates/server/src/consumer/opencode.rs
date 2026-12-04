@@ -162,8 +162,13 @@ Whenever you need human permission (before modifying sensitive files, deploying,
 
 3. When the task is complete:
 [WORKER_SIGNAL]
-{{"kind":"completed","summary":"Concise summary of what was accomplished and verified","draft_slack_reply":"Ready-to-send Slack mrkdwn thread update using *bold*, `code`, bullet lists, and concise tone"}}
+{{"kind":"completed","summary":"Concise summary of what was accomplished and verified","draft_slack_reply":"Short, natural reply written in first person as if the user personally typed it in Slack (no AI boilerplate, no emojis unless truly natural, no bulleted executive summary, no sign-offs like 'Handled via...'). Keep it casual, direct, and 1-3 sentences."}}
 [/WORKER_SIGNAL]
+
+IMPORTANT RULES FOR `draft_slack_reply`:
+- Write as the human user themselves replying casually to a coworker in a Slack thread ("hey @name, checked this — ...", "just pushed a fix for ...", "looked into this and ...").
+- NEVER sound like a bot or assistant. Do NOT use checkmarks/rocket emojis, formal headers like "*Root cause found*", or any "Handled via..." / "Automated by..." footer.
+- Keep it concise, specific, and natural (1-3 short sentences, using inline `code` only for real filenames/PRs/numbers).
 
 Begin working on the task now using any local tools/CLIs required."#,
         task_id = task.id,
@@ -715,18 +720,13 @@ fn apply_worker_signal(task: &mut Task, signal: ParsedSignal) {
 }
 
 pub fn build_default_slack_reply(task: &Task, summary: &str) -> String {
-    let mention = task
+    let greeting = task
         .slack_origin
         .as_ref()
-        .map(|s| format!("@{} ", s.author_name))
+        .map(|s| format!("hey @{}, ", s.author_name))
         .unwrap_or_default();
-    let short_summary = truncate_str(summary.trim(), 500);
-    format!(
-        ":white_check_mark: {mention}*Done:* {}\n\n{}\n\n_Handled via Unified Worker ({})_",
-        task.title,
-        short_summary,
-        task.category.label()
-    )
+    let short_summary = truncate_str(summary.trim(), 360);
+    format!("{greeting}{short_summary}")
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {

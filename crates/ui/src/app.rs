@@ -4,16 +4,19 @@ use crate::theme;
 use crate::views;
 use futures::StreamExt;
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyDownEvent, WeakEntity, Window, div, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, WeakEntity, Window, div,
+    prelude::*, px,
 };
+use std::collections::HashSet;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uw_shared::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActiveModal {
     None,
     Onboarding,
+    TaskDetail { task_id: String },
     SessionInspector { task_id: String },
     SlackPreview { task_id: String },
     CreateTask,
@@ -55,22 +58,24 @@ pub struct UnifiedWorkerApp {
     pub tasks: Vec<Task>,
     pub available_models: Vec<String>,
 
-    // Navigation & active overlays
-    pub selected_task_id: Option<String>,
+    // Navigation & active modal overlay
     pub modal: ActiveModal,
     pub syncing: bool,
-    pub toast: Option<(String, bool)>,
+    pub toast: Option<(String, bool, Instant)>,
 
-    // Active Session Inspector state
+    // Active Session Inspector state (defaults to OpenCode low verbosity!)
     pub inspected_session: Option<TaskSessionView>,
+    pub session_verbose: bool,
+    pub expanded_activity_groups: HashSet<usize>,
     pub session_followup_input: Entity<TextInput>,
 
-    // Human intervention custom instructions input (in Task Detail Drawer)
+    // Human intervention custom instructions input (in Task Detail Popup)
     pub custom_instructions_input: Entity<TextInput>,
 
-    // Slack Update Preview & Composer state
+    // Slack Update Preview & Composer state (with mandatory 2-step confirmation!)
     pub slack_composer_input: Entity<TextInput>,
     pub slack_preview_dark: bool,
+    pub slack_confirm_pending: bool,
     pub slack_sending: bool,
     pub slack_reply_feedback: Option<(String, bool)>,
 
@@ -117,7 +122,7 @@ impl UnifiedWorkerApp {
         let custom_instructions_input = cx.new(|cx| {
             TextInput::new(
                 cx,
-                "Or tell the worker what to do instead (e.g. 'Use a separate migration file and target staging only')...",
+                "Or tell the worker what to do instead (e.g. 'Target staging only and skip prod')...",
                 true,
             )
             .with_min_height(px(76.0))
@@ -131,14 +136,16 @@ impl UnifiedWorkerApp {
         let slack_composer_input = cx.new(|cx| {
             TextInput::new(
                 cx,
-                "Write your Slack update using *bold*, _italic_, `code`, > quote, or - bullet lists...",
+                "Write your Slack reply as you would send it...",
                 true,
             )
             .with_monospace(true)
             .with_min_height(px(210.0))
         });
-        cx.subscribe(&slack_composer_input, |_this, _input, ev: &TextInputEvent, cx| {
+        cx.subscribe(&slack_composer_input, |this, _input, ev: &TextInputEvent, cx| {
             if matches!(ev, TextInputEvent::Changed(_)) {
+                // Any edit clears confirmation so user always confirms the exact text sent
+                this.slack_confirm_pending = false;
                 cx.notify();
             }
         })
@@ -152,10 +159,15 @@ impl UnifiedWorkerApp {
             TextInput::new(cx, "https://your-workspace.slack.com", false).with_monospace(true)
         });
         let cfg_slack_channels = cx.new(|cx| {
-            TextInput::new(cx, "Optional comma-separated channels (leave blank for all DMs & mentions)", false)
+            TextInput::new(
+                cx,
+                "Optional comma-separated channels (blank = DMs & mentions)",
+                false,
+            )
         });
         let cfg_slack_poll_mins = cx.new(|cx| TextInput::new(cx, "5", false).with_monospace(true));
-        let cfg_slack_display_name = cx.new(|cx| TextInput::new(cx, "Your display name for Slack preview", false));
+        let cfg_slack_display_name =
+            cx.new(|cx| TextInput::new(cx, "Your display name for Slack preview", false));
         let cfg_logseq_dir = cx.new(|cx| {
             TextInput::new(cx, "~/logseq/journals", false).with_monospace(true)
         });
@@ -171,8 +183,12 @@ impl UnifiedWorkerApp {
 
         let new_task_title = cx.new(|cx| TextInput::new(cx, "Concise task title...", false));
         let new_task_desc = cx.new(|cx| {
-            TextInput::new(cx, "Context, links, or specific instructions for OpenCode...", true)
-                .with_min_height(px(110.0))
+            TextInput::new(
+                cx,
+                "Context, links, or specific instructions for OpenCode...",
+                true,
+            )
+            .with_min_height(px(110.0))
         });
 
         // Start background daemon check + initial load + live SSE stream on tokio
@@ -240,24 +256,31 @@ impl UnifiedWorkerApp {
             });
         }
 
-        // Poll mpsc channel inside GPUI foreground loop
+        // Poll mpsc channel & auto-expire non-error toasts inside GPUI foreground loop
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(75))
+                    .timer(Duration::from_millis(80))
                     .await;
                 let mut batch = Vec::new();
                 while let Ok(msg) = rx.try_recv() {
                     batch.push(msg);
                 }
-                if batch.is_empty() {
-                    continue;
-                }
                 let updated = this.update(cx, |app, cx| {
+                    let mut changed = !batch.is_empty();
                     for msg in batch {
                         app.handle_ui_msg(msg, cx);
                     }
-                    cx.notify();
+                    if let Some((_, is_err, created)) = app.toast {
+                        let ttl = if is_err { 10 } else { 5 };
+                        if created.elapsed() >= Duration::from_secs(ttl) {
+                            app.toast = None;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        cx.notify();
+                    }
                 });
                 if updated.is_err() {
                     break;
@@ -276,15 +299,17 @@ impl UnifiedWorkerApp {
             config: AppConfig::default(),
             tasks: Vec::new(),
             available_models: Vec::new(),
-            selected_task_id: None,
             modal: ActiveModal::None,
             syncing: false,
             toast: None,
             inspected_session: None,
+            session_verbose: false, // Default LOW verbosity (matches OpenCode TUI)
+            expanded_activity_groups: HashSet::new(),
             session_followup_input,
             custom_instructions_input,
             slack_composer_input,
             slack_preview_dark: true,
+            slack_confirm_pending: false,
             slack_sending: false,
             slack_reply_feedback: None,
             cfg_slack_dir,
@@ -305,6 +330,10 @@ impl UnifiedWorkerApp {
             new_task_desc,
             new_task_auto_start: true,
         }
+    }
+
+    pub fn show_toast(&mut self, text: impl Into<String>, is_error: bool) {
+        self.toast = Some((text.into(), is_error, Instant::now()));
     }
 
     fn handle_ui_msg(&mut self, msg: UiMsg, cx: &mut Context<Self>) {
@@ -343,8 +372,14 @@ impl UnifiedWorkerApp {
                 }
                 ServerEvent::TaskDeleted { task_id } => {
                     self.tasks.retain(|t| t.id != task_id);
-                    if self.selected_task_id.as_deref() == Some(&task_id) {
-                        self.selected_task_id = None;
+                    if matches!(
+                        &self.modal,
+                        ActiveModal::TaskDetail { task_id: id }
+                            | ActiveModal::SessionInspector { task_id: id }
+                            | ActiveModal::SlackPreview { task_id: id }
+                            if id == &task_id
+                    ) {
+                        self.modal = ActiveModal::None;
                     }
                 }
                 ServerEvent::SessionEventAdded { event } => {
@@ -398,12 +433,13 @@ impl UnifiedWorkerApp {
             }
             UiMsg::SlackReplyResult { result } => {
                 self.slack_sending = false;
+                self.slack_confirm_pending = false;
                 if result.ok {
                     self.slack_reply_feedback = Some((
                         format!("Posted to thread {} in {}", result.thread_ts, result.channel),
                         false,
                     ));
-                    self.toast = Some(("Slack thread updated".into(), false));
+                    self.show_toast("Slack thread reply sent", false);
                     self.modal = ActiveModal::None;
                 } else {
                     self.slack_reply_feedback = Some((
@@ -421,10 +457,10 @@ impl UnifiedWorkerApp {
                     res.slack_ingested, res.logseq_ingested
                 );
                 let has_err = res.slack_error.is_some() && res.logseq_error.is_some();
-                self.toast = Some((msg, has_err));
+                self.show_toast(msg, has_err);
             }
             UiMsg::Toast { text, is_error } => {
-                self.toast = Some((text, is_error));
+                self.show_toast(text, is_error);
             }
         }
     }
@@ -451,14 +487,9 @@ impl UnifiedWorkerApp {
             .update(cx, |i, cx| i.set_value(cfg.workspace_dir.clone(), cx));
     }
 
-    pub fn selected_task(&self) -> Option<&Task> {
-        let id = self.selected_task_id.as_deref()?;
-        self.tasks.iter().find(|t| t.id == id)
-    }
-
-    pub fn select_task(&mut self, task_id: String, cx: &mut Context<Self>) {
-        self.selected_task_id = Some(task_id);
+    pub fn open_task_detail(&mut self, task_id: String, cx: &mut Context<Self>) {
         self.custom_instructions_input.update(cx, |i, cx| i.clear(cx));
+        self.modal = ActiveModal::TaskDetail { task_id };
         cx.notify();
     }
 
@@ -467,6 +498,7 @@ impl UnifiedWorkerApp {
             task_id: task_id.clone(),
         };
         self.inspected_session = None;
+        self.expanded_activity_groups.clear();
         self.session_followup_input.update(cx, |i, cx| i.clear(cx));
         let api = self.api.clone();
         let tx = self.tx.clone();
@@ -489,6 +521,7 @@ impl UnifiedWorkerApp {
             .update(cx, |i, cx| i.set_value(draft, cx));
         self.slack_reply_feedback = None;
         self.slack_sending = false;
+        self.slack_confirm_pending = false;
         self.modal = ActiveModal::SlackPreview { task_id };
         cx.notify();
     }
@@ -559,6 +592,7 @@ impl UnifiedWorkerApp {
                 });
             }
         });
+        self.modal = ActiveModal::None;
         cx.notify();
     }
 
@@ -581,6 +615,7 @@ impl UnifiedWorkerApp {
                 }
             }
         });
+        self.modal = ActiveModal::None;
         cx.notify();
     }
 
@@ -592,7 +627,7 @@ impl UnifiedWorkerApp {
             .trim()
             .to_string();
         if instructions.is_empty() {
-            self.toast = Some(("Enter custom instructions first".into(), true));
+            self.show_toast("Enter custom instructions first", true);
             cx.notify();
             return;
         }
@@ -618,6 +653,7 @@ impl UnifiedWorkerApp {
                 }
             }
         });
+        self.modal = ActiveModal::None;
         cx.notify();
     }
 
@@ -650,6 +686,7 @@ impl UnifiedWorkerApp {
                 });
             }
         });
+        self.modal = ActiveModal::None;
         cx.notify();
     }
 
@@ -663,13 +700,33 @@ impl UnifiedWorkerApp {
                 is_error: false,
             });
         });
+        self.modal = ActiveModal::None;
         cx.notify();
     }
 
-    pub fn submit_slack_reply(&mut self, task_id: String, cx: &mut Context<Self>) {
+    /// Step 1 of Slack send: validates draft & enters mandatory human confirmation state.
+    pub fn request_slack_send_confirm(&mut self, cx: &mut Context<Self>) {
         let msg = self.slack_composer_input.read(cx).value().trim().to_string();
         if msg.is_empty() {
             self.slack_reply_feedback = Some(("Message cannot be empty".into(), true));
+            self.slack_confirm_pending = false;
+            cx.notify();
+            return;
+        }
+        self.slack_reply_feedback = None;
+        self.slack_confirm_pending = true;
+        cx.notify();
+    }
+
+    /// Step 2 of Slack send: executes ONLY after explicit human confirmation click.
+    pub fn confirm_and_send_slack_reply(&mut self, task_id: String, cx: &mut Context<Self>) {
+        if !self.slack_confirm_pending || self.slack_sending {
+            return;
+        }
+        let msg = self.slack_composer_input.read(cx).value().trim().to_string();
+        if msg.is_empty() {
+            self.slack_reply_feedback = Some(("Message cannot be empty".into(), true));
+            self.slack_confirm_pending = false;
             cx.notify();
             return;
         }
@@ -820,7 +877,7 @@ impl UnifiedWorkerApp {
     pub fn submit_create_task(&mut self, cx: &mut Context<Self>) {
         let title = self.new_task_title.read(cx).value().trim().to_string();
         if title.is_empty() {
-            self.toast = Some(("Task title is required".into(), true));
+            self.show_toast("Task title is required", true);
             cx.notify();
             return;
         }
@@ -864,11 +921,11 @@ impl UnifiedWorkerApp {
 
     fn on_root_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key.as_str() == "escape" {
-            if self.modal != ActiveModal::None {
-                self.modal = ActiveModal::None;
+            if self.slack_confirm_pending {
+                self.slack_confirm_pending = false;
                 cx.notify();
-            } else if self.selected_task_id.is_some() {
-                self.selected_task_id = None;
+            } else if self.modal != ActiveModal::None {
+                self.modal = ActiveModal::None;
                 cx.notify();
             }
         }
@@ -885,33 +942,37 @@ impl Render for UnifiedWorkerApp {
             .flex()
             .flex_col()
             .relative()
+            .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_root_key_down))
             // Top bar
             .child(views::board::render_top_bar(self, cx))
-            // Main workspace: Board + optional slide-over Detail Drawer
+            // Full-width Kanban board (task details open as a centered popup!)
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
+                    .w_full()
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .child(views::board::render_board(self, cx))
-                    .when_some(self.selected_task().cloned(), |container, task| {
-                        container.child(views::detail_drawer::render_detail_drawer(
-                            self, &task, cx,
-                        ))
-                    }),
+                    .child(views::board::render_board(self, cx)),
             )
-            // Subtle bottom toast notification (if any)
-            .when_some(self.toast.clone(), |root, (text, is_err)| {
+            // Active Modal Overlay (Task Detail Popup / Session Inspector / Slack Preview / Onboarding / Create Task)
+            .when(self.modal != ActiveModal::None, |root| {
+                root.child(views::modals::render_active_modal(self, cx))
+            })
+            // Notification Toast rendered LAST (always above modal scrim so X is always clickable!)
+            .when_some(self.toast.clone(), |root, (text, is_err, _)| {
                 root.child(
                     div()
                         .absolute()
-                        .bottom(px(16.0))
-                        .left(px(20.0))
-                        .px(px(14.0))
+                        .bottom(px(18.0))
+                        .right(px(20.0))
+                        .max_w(px(460.0))
+                        .pl(px(14.0))
+                        .pr(px(8.0))
                         .py(px(8.0))
                         .rounded(px(8.0))
                         .bg(theme::bg_overlay())
@@ -926,10 +987,14 @@ impl Render for UnifiedWorkerApp {
                         .flex_row()
                         .items_center()
                         .gap(px(10.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
                         .child(
                             div()
                                 .w(px(7.0))
                                 .h(px(7.0))
+                                .flex_shrink_0()
                                 .rounded_full()
                                 .bg(if is_err {
                                     theme::status_blocker()
@@ -939,7 +1004,11 @@ impl Render for UnifiedWorkerApp {
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .text_size(px(12.5))
+                                .line_height(px(17.0))
                                 .text_color(theme::fg_primary())
                                 .child(text),
                         )
@@ -947,20 +1016,30 @@ impl Render for UnifiedWorkerApp {
                             div()
                                 .id("dismiss-toast")
                                 .cursor_pointer()
-                                .text_size(px(11.0))
-                                .text_color(theme::fg_muted())
-                                .hover(|s| s.text_color(theme::fg_primary()))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toast = None;
-                                    cx.notify();
-                                }))
+                                .flex_shrink_0()
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(12.0))
+                                .text_color(theme::fg_secondary())
+                                .hover(|s| {
+                                    s.bg(theme::bg_card_hover())
+                                        .text_color(theme::fg_primary())
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toast = None;
+                                        cx.notify();
+                                    }),
+                                )
                                 .child("✕"),
                         ),
                 )
-            })
-            // Active Modal Overlay (Onboarding / Session Inspector / Slack Preview / Create Task)
-            .when(self.modal != ActiveModal::None, |root| {
-                root.child(views::modals::render_active_modal(self, cx))
             })
     }
 }

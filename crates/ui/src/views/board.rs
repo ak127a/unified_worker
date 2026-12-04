@@ -6,15 +6,15 @@ use uw_shared::{AttentionKind, Task, TaskSource, TaskStatus};
 
 pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) -> AnyElement {
     let next_sync_label = if !app.config.onboarding_completed {
-        "Slack · setup needed".to_string()
+        "Slack: setup".to_string()
     } else {
         let secs = app.status.slack_next_sync_in_secs;
         let mins = secs / 60;
         let rem = secs % 60;
         if app.status.slack_connected {
-            format!("Slack · sync in {mins}m {rem:02}s")
+            format!("Slack {mins}m {rem:02}s")
         } else {
-            format!("Slack · retry in {mins}m {rem:02}s")
+            format!("Slack retry {mins}m {rem:02}s")
         }
     };
 
@@ -35,7 +35,8 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
     div()
         .h(px(54.0))
         .w_full()
-        .px(px(18.0))
+        .flex_shrink_0()
+        .px(px(16.0))
         .bg(theme::bg_chrome())
         .border_b_1()
         .border_color(theme::border_subtle())
@@ -43,19 +44,25 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
         .flex_row()
         .items_center()
         .justify_between()
-        // Left: Brand + Daemon Live Telemetry
+        .gap(px(12.0))
+        .overflow_hidden()
+        // Left: Brand + Daemon Telemetry (strictly bounded so it never collides with right buttons)
         .child(
             div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(14.0))
+                .gap(px(10.0))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(9.0))
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .w(px(26.0))
@@ -73,26 +80,28 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                         )
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::fg_primary())
-                                        .child("Unified Worker"),
-                                ),
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::fg_primary())
+                                .child("Unified Worker"),
                         ),
                 )
-                .child(div().w(px(1.0)).h(px(18.0)).bg(theme::border_subtle()))
-                // Server connection pill
                 .child(
                     div()
+                        .w(px(1.0))
+                        .h(px(18.0))
+                        .flex_shrink_0()
+                        .bg(theme::border_subtle()),
+                )
+                // Daemon status pill
+                .child(
+                    div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .px(px(9.0))
+                        .px(px(8.0))
                         .py(px(4.0))
                         .rounded(px(999.0))
                         .bg(theme::bg_card())
@@ -114,21 +123,18 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                                 .text_size(px(11.5))
                                 .font_family(theme::font_mono())
                                 .text_color(theme::fg_secondary())
-                                .child(if app.connected {
-                                    "daemon live"
-                                } else {
-                                    "connecting..."
-                                }),
+                                .child(if app.connected { "live" } else { "offline" }),
                         ),
                 )
-                // Slack poll telemetry pill
+                // Slack poll telemetry
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(12.0))
+                        .text_size(px(11.5))
                         .font_family(theme::font_mono())
                         .text_color(theme::fg_muted())
                         .child(
@@ -144,16 +150,17 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                         )
                         .child(next_sync_label),
                 )
-                // Active OpenCode sessions pill (clickable!)
+                // Active OpenCode sessions pill
                 .child(
                     div()
                         .id("top-sessions-pill")
                         .cursor_pointer()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .px(px(9.0))
+                        .px(px(8.0))
                         .py(px(4.0))
                         .rounded(px(6.0))
                         .bg(if active_sessions_count > 0 {
@@ -172,10 +179,7 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                             if let Some(ref tid) = first_session_task_id {
                                 this.open_session_inspector(tid.clone(), cx);
                             } else {
-                                this.toast = Some((
-                                    "No OpenCode sessions yet — start a task first".into(),
-                                    false,
-                                ));
+                                this.show_toast("No OpenCode sessions yet — start a task first", false);
                                 cx.notify();
                             }
                         }))
@@ -188,12 +192,13 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                                 } else {
                                     theme::fg_secondary()
                                 })
-                                .child(format!("OpenCode · {active_sessions_count} active")),
+                                .child(format!("OpenCode · {active_sessions_count}")),
                         ),
                 )
                 .when(needs_attention_count > 0, |row| {
                     row.child(
                         div()
+                            .flex_shrink_0()
                             .px(px(8.0))
                             .py(px(3.0))
                             .rounded(px(999.0))
@@ -203,13 +208,14 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::accent())
-                            .child(format!("{needs_attention_count} awaiting you")),
+                            .child(format!("{needs_attention_count} needs you")),
                     )
                 }),
         )
-        // Right: Actions
+        // Right: Consistent 32px action buttons
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -219,30 +225,34 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                         div()
                             .id("btn-seed-demo")
                             .cursor_pointer()
+                            .h(px(32.0))
                             .px(px(10.0))
-                            .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(theme::bg_card())
                             .border_1()
                             .border_color(theme::border_default())
                             .hover(|s| s.bg(theme::bg_card_hover()))
+                            .flex()
+                            .items_center()
                             .text_size(px(12.0))
                             .text_color(theme::fg_secondary())
                             .on_click(cx.listener(|this, _, _, cx| this.seed_demo_tasks(cx)))
-                            .child("Load Sample Board"),
+                            .child("Load Samples"),
                     )
                 })
                 .child(
                     div()
                         .id("btn-sync-now")
                         .cursor_pointer()
-                        .px(px(10.0))
-                        .py(px(6.0))
+                        .h(px(32.0))
+                        .px(px(11.0))
                         .rounded(px(6.0))
                         .bg(theme::bg_card())
                         .border_1()
                         .border_color(theme::border_default())
                         .hover(|s| s.bg(theme::bg_card_hover()))
+                        .flex()
+                        .items_center()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::fg_primary())
@@ -253,13 +263,15 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                     div()
                         .id("btn-settings")
                         .cursor_pointer()
-                        .px(px(10.0))
-                        .py(px(6.0))
+                        .h(px(32.0))
+                        .px(px(11.0))
                         .rounded(px(6.0))
                         .bg(theme::bg_card())
                         .border_1()
                         .border_color(theme::border_default())
                         .hover(|s| s.bg(theme::bg_card_hover()))
+                        .flex()
+                        .items_center()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::fg_secondary())
@@ -270,11 +282,13 @@ pub fn render_top_bar(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>
                     div()
                         .id("btn-new-task")
                         .cursor_pointer()
+                        .h(px(32.0))
                         .px(px(12.0))
-                        .py(px(6.0))
                         .rounded(px(6.0))
                         .bg(theme::accent())
                         .hover(|s| s.bg(theme::accent_hover()))
+                        .flex()
+                        .items_center()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::fg_on_accent())
@@ -324,10 +338,10 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
         .flex_1()
         .min_w_0()
         .h_full()
-        .p(px(16.0))
+        .p(px(14.0))
         .flex()
         .flex_row()
-        .gap(px(14.0))
+        .gap(px(12.0))
         .overflow_hidden()
         .children(columns.into_iter().map(|(status, title, subtitle, dot_col, col_id)| {
             let col_tasks: Vec<Task> = app
@@ -341,7 +355,7 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
 
             div()
                 .flex_1()
-                .min_w(px(230.0))
+                .min_w_0()
                 .h_full()
                 .rounded(px(10.0))
                 .bg(theme::bg_column())
@@ -357,6 +371,8 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
                 // Column Header
                 .child(
                     div()
+                        .w_full()
+                        .flex_shrink_0()
                         .px(px(14.0))
                         .py(px(12.0))
                         .border_b_1()
@@ -365,8 +381,12 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(8.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
@@ -380,6 +400,7 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
                                             div()
                                                 .w(px(8.0))
                                                 .h(px(8.0))
+                                                .flex_shrink_0()
                                                 .rounded_full()
                                                 .bg(dot_col),
                                         )
@@ -401,7 +422,8 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
                         )
                         .child(
                             div()
-                                .px(px(7.0))
+                                .flex_shrink_0()
+                                .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(999.0))
                                 .bg(theme::bg_card())
@@ -417,6 +439,7 @@ pub fn render_board(app: &UnifiedWorkerApp, cx: &mut Context<UnifiedWorkerApp>) 
                         .id(SharedString::from(col_id))
                         .flex_1()
                         .min_h_0()
+                        .min_w_0()
                         .overflow_y_scroll()
                         .p(px(10.0))
                         .flex()
@@ -455,7 +478,13 @@ fn render_task_card(
     task: Task,
     cx: &mut Context<UnifiedWorkerApp>,
 ) -> AnyElement {
-    let is_selected = app.selected_task_id.as_deref() == Some(&task.id);
+    let is_open = matches!(
+        &app.modal,
+        ActiveModal::TaskDetail { task_id }
+            | ActiveModal::SessionInspector { task_id }
+            | ActiveModal::SlackPreview { task_id }
+            if task_id == &task.id
+    );
     let task_id = task.id.clone();
     let task_id_session = task.id.clone();
 
@@ -463,29 +492,23 @@ fn render_task_card(
         TaskSource::Slack => task
             .slack_origin
             .as_ref()
-            .map(|s| format!("#{}", s.channel_name))
+            .map(|s| truncate_chars(&format!("#{}", s.channel_name), 18))
             .unwrap_or_else(|| "Slack".into()),
         TaskSource::Logseq => task
             .logseq_origin
             .as_ref()
-            .map(|l| format!("Logseq · {}", l.journal_date))
+            .map(|l| format!("Logseq {}", &l.journal_date[l.journal_date.len().saturating_sub(5)..]))
             .unwrap_or_else(|| "Logseq".into()),
         TaskSource::Manual => "Manual".into(),
     };
 
     let rel_time = format_relative_time(task.updated_at);
-    let snippet = task
+    let snippet_src = task
         .blocker
         .as_deref()
         .or(task.attention_prompt.as_deref())
         .unwrap_or(&task.description);
-    let snippet_short: String = snippet
-        .lines()
-        .next()
-        .unwrap_or("")
-        .chars()
-        .take(96)
-        .collect();
+    let snippet_short = truncate_chars(snippet_src.lines().next().unwrap_or(""), 92);
 
     let attention_badge = task.attention_kind.map(|kind| {
         let (fg, bg) = match kind {
@@ -501,36 +524,40 @@ fn render_task_card(
         .id(SharedString::from(format!("card-{}", task.id)))
         .cursor_pointer()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .p(px(12.0))
         .rounded(px(8.0))
-        .bg(if is_selected {
+        .bg(if is_open {
             theme::bg_card_selected()
         } else {
             theme::bg_card()
         })
         .border_1()
-        .border_color(if is_selected {
+        .border_color(if is_open {
             theme::accent()
         } else {
             theme::border_subtle()
         })
         .hover(|s| {
             s.bg(theme::bg_card_hover())
-                .border_color(if is_selected {
+                .border_color(if is_open {
                     theme::accent()
                 } else {
                     theme::border_strong()
                 })
         })
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_task(task_id.clone(), cx);
+            this.open_task_detail(task_id.clone(), cx);
         }))
         .flex()
         .flex_col()
         .gap(px(8.0))
-        // Row 1: Source + Category + Time
+        // Row 1: Source + Category + Time (all strictly bounded)
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -538,13 +565,16 @@ fn render_task_card(
                 .gap(px(6.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .overflow_hidden()
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
@@ -558,6 +588,8 @@ fn render_task_card(
                         )
                         .child(
                             div()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .text_size(px(11.0))
                                 .text_color(theme::fg_muted())
                                 .child(task.category.label()),
@@ -576,10 +608,10 @@ fn render_task_card(
         .when_some(attention_badge, |card, (label, fg, bg)| {
             card.child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(6.0))
                     .child(
                         div()
                             .px(px(7.0))
@@ -593,9 +625,12 @@ fn render_task_card(
                     ),
             )
         })
-        // Row 3: Title
+        // Row 3: Title (wraps cleanly inside card)
         .child(
             div()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .line_height(px(19.0))
@@ -606,6 +641,9 @@ fn render_task_card(
         .when(!snippet_short.is_empty(), |card| {
             card.child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(if task.blocker.is_some() {
@@ -619,15 +657,20 @@ fn render_task_card(
         // Row 5: Footer (task_id + OpenCode Session popup chip / Slack sent badge)
         .child(
             div()
-                .pt(px(4.0))
+                .w_full()
+                .min_w_0()
+                .pt(px(6.0))
                 .border_t_1()
                 .border_color(theme::border_subtle())
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(6.0))
                 .child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
                         .font_family(theme::font_mono())
                         .text_size(px(10.5))
                         .text_color(theme::fg_muted())
@@ -635,6 +678,7 @@ fn render_task_card(
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -688,5 +732,15 @@ pub fn format_relative_time(dt: chrono::DateTime<Utc>) -> String {
         format!("{}h ago", diff / 3600)
     } else {
         format!("{}d ago", diff / 86400)
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max).collect();
+        out.push('…');
+        out
     }
 }

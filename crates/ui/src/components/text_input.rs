@@ -118,6 +118,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.stop_propagation();
         window.focus(&self.focus_handle);
         self.cursor = self.value.len();
         cx.notify();
@@ -273,12 +274,17 @@ impl Render for TextInput {
                 self.value.clone()
             };
             div()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
                 .text_color(theme::fg_primary())
                 .children(rendered.split('\n').map(|line| {
                     div()
+                        .w_full()
+                        .min_w_0()
                         .min_h(px(18.0))
                         .child(if line.is_empty() {
                             " ".to_string()
@@ -290,6 +296,8 @@ impl Render for TextInput {
             let before = self.value[..self.cursor].to_string();
             let after = self.value[self.cursor..].to_string();
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -297,13 +305,15 @@ impl Render for TextInput {
                 .text_color(theme::fg_primary())
                 .child(before)
                 .when(is_focused, |d| {
-                    d.child(div().w(px(1.5)).h(px(15.0)).bg(theme::accent()))
+                    d.child(div().w(px(1.5)).h(px(15.0)).flex_shrink_0().bg(theme::accent()))
                 })
                 .child(after)
         };
 
         div()
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .min_h(self.min_height)
             .px(px(10.0))
             .py(px(7.0))

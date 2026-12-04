@@ -130,6 +130,8 @@ pub fn render_slack_preview(
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -210,6 +212,8 @@ pub fn render_slack_preview(
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -259,6 +263,8 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
     match block {
         SlackBlock::Paragraph(spans) => render_spans(spans, pal),
         SlackBlock::Blockquote(spans) => div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_row()
             .gap(px(10.0))
@@ -270,9 +276,11 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
                     .bg(pal.quote_bar)
                     .flex_shrink_0(),
             )
-            .child(div().flex_1().child(render_spans(spans, pal)))
+            .child(div().flex_1().min_w_0().overflow_hidden().child(render_spans(spans, pal)))
             .into_any_element(),
         SlackBlock::BulletItem(spans) => div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_row()
             .items_start()
@@ -280,13 +288,16 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
             .pl(px(8.0))
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(14.0))
                     .text_color(pal.fg_primary)
                     .child("•"),
             )
-            .child(div().flex_1().child(render_spans(spans, pal)))
+            .child(div().flex_1().min_w_0().overflow_hidden().child(render_spans(spans, pal)))
             .into_any_element(),
         SlackBlock::NumberedItem { number, spans } => div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_row()
             .items_start()
@@ -294,14 +305,17 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
             .pl(px(6.0))
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(13.5))
                     .text_color(pal.fg_primary)
                     .child(number),
             )
-            .child(div().flex_1().child(render_spans(spans, pal)))
+            .child(div().flex_1().min_w_0().overflow_hidden().child(render_spans(spans, pal)))
             .into_any_element(),
         SlackBlock::CodeBlock { code, .. } => div()
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .px(px(10.0))
             .py(px(8.0))
             .rounded(px(4.0))
@@ -315,7 +329,7 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
             .flex()
             .flex_col()
             .children(code.lines().map(|l| {
-                div().child(if l.is_empty() {
+                div().w_full().min_w_0().child(if l.is_empty() {
                     " ".to_string()
                 } else {
                     l.to_string()
@@ -333,6 +347,9 @@ fn render_block(block: SlackBlock, pal: &SlackPalette) -> AnyElement {
 
 fn render_spans(spans: Vec<SlackSpan>, pal: &SlackPalette) -> AnyElement {
     div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -341,16 +358,19 @@ fn render_spans(spans: Vec<SlackSpan>, pal: &SlackPalette) -> AnyElement {
         .line_height(px(21.0))
         .text_color(pal.fg_primary)
         .children(spans.into_iter().map(|span| match span {
-            SlackSpan::Text(t) => div().child(t).into_any_element(),
+            SlackSpan::Text(t) => div().min_w_0().child(t).into_any_element(),
             SlackSpan::Bold(t) => div()
+                .min_w_0()
                 .font_weight(FontWeight::BOLD)
                 .child(t)
                 .into_any_element(),
             SlackSpan::Italic(t) => div()
+                .min_w_0()
                 .italic()
                 .child(t)
                 .into_any_element(),
             SlackSpan::Strike(t) => div()
+                .min_w_0()
                 .line_through()
                 .text_color(pal.fg_secondary)
                 .child(t)
@@ -369,6 +389,7 @@ fn render_spans(spans: Vec<SlackSpan>, pal: &SlackPalette) -> AnyElement {
                 .child(t)
                 .into_any_element(),
             SlackSpan::Link { label, .. } => div()
+                .min_w_0()
                 .text_color(pal.link)
                 .underline()
                 .child(label)
