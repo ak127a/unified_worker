@@ -1,0 +1,13 @@
+[Unit]
+Description=Unified Worker Background Server (Slack/Logseq Ingestor & OpenCode Consumer)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/projects/unified_worker/target/release/unified-worker-server
+Restart=always
+RestartSec=3
+Environment=RUST_LOG=unified_worker_server=info
+
+[Install]
+WantedBy=default.target
